@@ -397,6 +397,7 @@ footer .display{color:var(--ink);font-size:28px;margin-bottom:8px}
           <div class="field"><label class="lbl" for="phone">手機號碼 <i>*</i></label><input type="tel" id="phone" inputmode="numeric" autocomplete="tel" placeholder="0912345678" required><div class="err" data-for="phone"></div></div>
           <div class="field"><label class="lbl" for="address">宅配地址 <i>*</i></label><input type="text" id="address" autocomplete="street-address" placeholder="請填含縣市、區的完整地址" required><div class="err" data-for="address"></div></div>
           <div class="field"><label class="lbl" for="ig">IG 帳號 <i>*</i></label><input type="text" id="ig" autocapitalize="off" autocomplete="off" placeholder="@your_ig" required><div class="err" data-for="ig"></div></div>
+          <div class="field" id="mergeField" hidden><label class="lbl" for="mergeId">第一次的訂單編號（11/27 已下過單才填）</label><input type="text" id="mergeId" autocapitalize="characters" autocomplete="off" placeholder="例：AK1127-19305512"><div class="hint" style="margin-top:8px">填了就跟第一次的訂單一起寄出，這筆加單<b>不用再付運費</b>。訂單編號在第一次下單的完成畫面上，找不到可以私訊我們。</div><div class="err" data-for="mergeId"></div></div>
           <div class="field"><label class="lbl" for="note">備註</label><textarea id="note"></textarea></div>
         </div>
 
@@ -456,8 +457,11 @@ footer .display{color:var(--ink);font-size:28px;margin-bottom:8px}
    ============================================================ */
 const CONFIG = {
   ENDPOINT: "https://script.google.com/macros/s/AKfycbyGeEwsoVYtTPF_ESzxTETDCwEgCeMQBuQ4higYfybQ9W_JVL7QAxn96IhY9QiJ57Im/exec",                           // Google Apps Script 網頁應用程式網址（/exec 結尾），留空＝測試模式
+  BATCH: "加單",                          // 這一輪的名稱。留空＝第一輪；填了會寫到 Sheet 的另一組分頁（例：訂單（加單））
+  ORDER_PREFIX: "AKP",                    // 訂單編號開頭，第一輪是 AK，加單用 AKP 方便分辨
+  MERGE_FREE_SHIP: true,                  // 加單時填第一輪的訂單編號＝合併出貨、免運費
   OPEN: "",                               // 開放下單時間，留空＝現在就能下單。例："2026-11-27T12:00:00+08:00"
-  DEADLINE: "2026-11-27T20:00:00+08:00",  // 收單時間
+  DEADLINE: "2026-11-28T20:00:00+08:00",  // 收單時間（第一輪是 11/27 20:00）
   PRICE: { S:130, M:290, LID:110 },
   SHIPPING: 100,                          // 宅配運費
   FREE_SHIP_OVER: 1000,                   // 商品金額滿多少免運
@@ -648,9 +652,12 @@ function lines(){
 }
 function totals(){
   const sub = lines().reduce((n,l)=>n+l.sum,0);
-  const ship = sub===0 ? 0 : (sub >= CONFIG.FREE_SHIP_OVER ? 0 : CONFIG.SHIPPING);
-  return { sub, ship, total: sub+ship };
+  const merge = isMerge();
+  const ship = sub===0 || merge ? 0 : (sub >= CONFIG.FREE_SHIP_OVER ? 0 : CONFIG.SHIPPING);
+  return { sub, ship, total: sub+ship, merge };
 }
+function mergeVal(){ const f = $("#mergeId"); return f ? f.value.trim().toUpperCase().replace(/\s/g,"") : ""; }
+function isMerge(){ return !!(CONFIG.BATCH && CONFIG.MERGE_FREE_SHIP && /^AK\d{4}-\d{8}$/.test(mergeVal())); }
 
 /* ---------- 收據 ---------- */
 function receipt(target, info={}){
@@ -674,13 +681,13 @@ function receipt(target, info={}){
   const t = totals();
   if(t.sub){
     const li = el("li"); li.style.borderBottom="0"; li.style.paddingTop="10px";
-    li.append(el("span",null,"宅配運費"), el("span",null, t.ship ? nt(t.ship) : "免運")); ul.append(li);
+    li.append(el("span",null,"宅配運費"), el("span",null, t.ship ? nt(t.ship) : (t.merge ? "合併出貨・免運" : "免運"))); ul.append(li);
   }
   const meter = el("div","meter");
   if(!info.orderId){
     const bar = el("div","bar"); const fill = el("i"); fill.style.width = Math.min(100, t.sub/CONFIG.FREE_SHIP_OVER*100) + "%"; bar.append(fill);
     const left = CONFIG.FREE_SHIP_OVER - t.sub;
-    meter.append(bar, el("p",null, t.sub===0 ? `商品滿 ${nt(CONFIG.FREE_SHIP_OVER)} 免運` : left>0 ? `再買 ${nt(left)} 就免運` : "已達免運 🖤"));
+    meter.append(bar, el("p",null, t.merge ? "跟第一次的訂單合併出貨，免運費 🖤" : t.sub===0 ? `商品滿 ${nt(CONFIG.FREE_SHIP_OVER)} 免運` : left>0 ? `再買 ${nt(left)} 就免運` : "已達免運 🖤"));
   }
   const tot = el("div","total");
   const tl = el("div"); tl.append(el("small",null,"應付金額"), el("strong",null,nt(t.total)));
@@ -718,7 +725,7 @@ function render(){
   const showDock = t.sub>0 && $("#done").hidden && !$("#shop").hidden;
   $("#dock").hidden = !showDock; document.body.classList.toggle("has-dock", showDock);
   const left = CONFIG.FREE_SHIP_OVER - t.sub;
-  $("#dockCount").textContent = `已選 ${n} 件・` + (left>0 ? `再 ${nt(left)} 免運` : "已免運");
+  $("#dockCount").textContent = `已選 ${n} 件・` + (t.merge ? "合併出貨免運" : left>0 ? `再 ${nt(left)} 免運` : "已免運");
   $("#dockTotal").textContent = nt(t.total);
 }
 
@@ -731,6 +738,7 @@ function validate(){
   need("phone", v=>/^09\d{8}$/.test(v.replace(/[\s-]/g,"")), "請填 09 開頭的 10 碼手機號碼。");
   need("address", v=>v.length>=8, "請填含縣市、區的完整地址。");
   need("ig", v=>v.replace(/^@/,"").length>=2, "請填 IG 帳號，我們會用它聯絡你。");
+  if(CONFIG.BATCH){ const m = mergeVal(); if(m && !/^AK\d{4}-\d{8}$/.test(m)){ setErr("mergeId","訂單編號格式不對，應該像 AK1127-19305512。沒有下過單就留空。"); ok=false; first=first||$("#mergeId"); } else setErr("mergeId",""); }
   let msg = "";
   const nothing = lines().length===0;
   if(nothing) msg = "請先挑至少一個收納箱或蓋子。";
@@ -744,7 +752,7 @@ function validate(){
 }
 function orderId(){
   const d = new Date();
-  return "AK" + p2(d.getMonth()+1) + p2(d.getDate()) + "-" + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds()) + Math.floor(Math.random()*90+10);
+  return (CONFIG.ORDER_PREFIX || "AK") + p2(d.getMonth()+1) + p2(d.getDate()) + "-" + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds()) + Math.floor(Math.random()*90+10);
 }
 async function submit(e){
   e.preventDefault();
@@ -753,6 +761,7 @@ async function submit(e){
   if(!validate()) return;
   const btn = $("#submit"), t = totals(), id = orderId(), ls = lines();
   const data = {
+    batch:CONFIG.BATCH || "", mergeWith: isMerge() ? mergeVal() : "",
     orderId:id, name:$("#name").value.trim(), phone:$("#phone").value.replace(/[\s-]/g,""),
     address:$("#address").value.trim(), ig:$("#ig").value.trim().replace(/^@/,""), note:$("#note").value.trim(),
     items: ls.map(l => ({ kind: l.kind==="box" ? "收納箱" : "蓋子", size:l.size, color:l.en, qty:l.n, unit:l.unit, sum:l.sum })),
@@ -796,11 +805,12 @@ const WD = "日一二三四五六";
 function fmtDate(ms){ const d = new Date(ms); return `${d.getMonth()+1}/${d.getDate()}（${WD[d.getDay()]}）${p2(d.getHours())}:${p2(d.getMinutes())}`; }
 function shipText(){ return `只提供宅配，運費 ${nt(CONFIG.SHIPPING)}，商品滿 ${nt(CONFIG.FREE_SHIP_OVER)} 免運。`; }
 function fillTexts(){
-  $("#orderSub").textContent = `收單至 ${fmtDate(deadline())}。${shipText()}`;
+  $("#orderSub").textContent = (CONFIG.BATCH ? `${CONFIG.BATCH}開放中！` : "") + `收單至 ${fmtDate(deadline())}。${shipText()}` + (CONFIG.BATCH && CONFIG.MERGE_FREE_SHIP ? " 第一次已下過單的話，填原訂單編號就合併出貨、免運費。" : "");
   $("#shipLine").textContent = `宅配運費 ${nt(CONFIG.SHIPPING)}・滿 ${nt(CONFIG.FREE_SHIP_OVER)} 免運・收單 ${fmtDate(deadline())}`;
   const r = $("#rules"); r.textContent = "";
   [ `收單至 ${fmtDate(deadline())}，收單後統一向韓國訂貨。`,
     shipText(),
+    ...(CONFIG.BATCH && CONFIG.MERGE_FREE_SHIP ? ["第一次已下過單的加單，填原訂單編號會跟第一筆合併出貨，加單免運費；請確認收件資料和第一筆相同。"] : []),
     "色卡上的顏色以實品為準。",
     "送出訂單後請完成匯款，並私訊 IG @smooch_home 告知訂單編號與帳號後五碼。",
     "團購商品下單後無法取消或更改。" ].forEach(s => r.append(el("li",null,s)));
@@ -833,6 +843,7 @@ buildFilters();
 document.querySelectorAll(".size-switch button").forEach(b => b.onclick = () => { size = b.dataset.size; buildGrid(); });
 buildLids();
 buildGrid();
+if(CONFIG.BATCH && CONFIG.MERGE_FREE_SHIP){ $("#mergeField").hidden = false; $("#mergeId").addEventListener("input", render); }
 fillTexts();
 $("#form").addEventListener("submit", submit);
 tick();
